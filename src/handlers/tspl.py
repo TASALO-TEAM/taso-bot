@@ -61,7 +61,7 @@ MAX_SUBSCRIPTIONS = 2
 # mercado, radar), armado en _build_blog_content(). Todo en Markdown
 # estándar, sin HTML embebido — el editor del blog acepta HTML puro por
 # ahora pero ya avisa que puede dejar de ser compatible.
-BLOG_HEADER_IMAGE_URL = "https://i.ecency.com/DQmZ3vUBg22bWXVqrhFt9py6s1HVdh9RzbEjcLcYzz4ZGSV/img_2286.png"
+BLOG_HEADER_IMAGE_URL = "https://i.ecency.com/DQmXAeweRYy2qYkH8g5XGBCbQ1pBcPz2NwCpeThMHRbBNRd/img_3029.png"
 BLOG_FOOTER = (
     "---\n\n"
     "*📲 TASALO Spotlight es tomado directamente de mi bot de "
