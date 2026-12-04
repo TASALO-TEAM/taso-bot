@@ -41,6 +41,17 @@ class Settings(BaseSettings):
         examples=["your_secret_admin_key_here"]
     )
     
+    # ElToque directo (/tdirect y respaldo de /toque si taso-api no responde).
+    # Misma clave que ELTOQUE_API_KEY de taso-api; vacia = el respaldo queda desactivado.
+    eltoque_api_key: str = Field(
+        default="",
+        description="Token de la API de ElToque para la consulta directa",
+    )
+    eltoque_api_url: str = Field(
+        default="https://tasas.eltoque.com/v1/trmi",
+        description="URL de la API de ElToque",
+    )
+
     # Timeouts
     api_timeout_seconds: int = Field(
         default=15,

@@ -522,6 +522,20 @@ def _build_source_refresh_keyboard(source: str) -> InlineKeyboardMarkup:
     )
 
 
+async def _toque_directo_respaldo() -> Optional[dict]:
+    """Datos de ElToque pedidos directo (B2) cuando taso-api no responde. None si tambien falla."""
+    from src.services.eltoque_direct import fetch_eltoque_direct
+
+    try:
+        return (await fetch_eltoque_direct(timeout=8.0))["data"]
+    except Exception as e:
+        logger.warning("⚠️ Respaldo directo de ElToque tambien fallo: %s", e)
+        return None
+
+
+_AVISO_DIRECTO = "\n\n⚠️ Datos directos de ElToque (taso-api no respondio)."
+
+
 async def _handle_source_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -589,6 +603,14 @@ async def _handle_source_command(
         # Obtener response completo de la API
         response = await api_client.get_latest()
 
+        # B2: si taso-api no entrega datos, /toque cae a la consulta directa a ElToque
+        from_directo = False
+        if source == "toque" and not (response and response.get("ok") and response.get("data")):
+            directo = await _toque_directo_respaldo()
+            if directo:
+                response = {"ok": True, "data": directo}
+                from_directo = True
+
         # Validar respuesta
         if not response or not response.get("ok"):
             logger.warning("⚠️ API respondió None o ok=False para /%s", source)
@@ -611,6 +633,8 @@ async def _handle_source_command(
 
         # Construir mensaje SOLO TEXTO (sin imagen)
         text = build_message_func(api_data)
+        if from_directo:
+            text += _AVISO_DIRECTO
         ad_block = await get_ad_block(api_client)
         text = safe_append(text, ad_block)
         keyboard = _build_source_refresh_keyboard(source)

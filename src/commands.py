@@ -42,6 +42,7 @@ from src.handlers.start import start_command
 from src.handlers.tasalo import bcc_command, tasalo_command, toque_command
 from src.handlers.tkt import tkt_command
 from src.handlers.toqueimg import toqueimg_command
+from src.handlers.tdirect import tdirect_command
 from src.handlers.tspl import tspl_command
 from src.handlers.y import y_command
 from src.ia_admin import ia_callback, ia_command
@@ -128,6 +129,7 @@ COMANDOS: tuple[Cmd, ...] = (
     Cmd("refresh", refresh_command, "Refrescar las tasas ahora", admin=True),
     Cmd("health", health_check, "Verificar conexión con el backend", admin=True),
     Cmd("log", log_command, "Ver y descargar logs", admin=True),
+    Cmd("tdirect", tdirect_command, "ElToque directo + diagnostico vs taso-api", admin=True),
     Cmd("db", db_command, "Backups y mantenimiento de la BD", admin=True),
     Cmd("ads", ads_command, "Gestión de anuncios", admin=True),
     Cmd("ms", ms_command, "Difundir mensaje a los usuarios", admin=True),
