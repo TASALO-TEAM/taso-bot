@@ -16,6 +16,11 @@ from src.core import ai_config
 from src.config import settings
 from src.core import ia_identidad
 
+try:  # motor central de keys (taso-ai): sin el paquete o sin keys.toml se usa el camino de siempre
+    import taso_ai as _ai
+except ImportError:
+    _ai = None
+
 logger = logging.getLogger(__name__)
 
 # Rotación round-robin de keys de Groq (mismo patrón que CoinGeckoClient en
@@ -228,9 +233,13 @@ def _preparar_respuesta(text: str) -> str:
     wait=wait_exponential(multiplier=1, min=2, max=10),
     retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
 )
-async def _call_groq_async(payload: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
+async def _call_groq_async(payload: dict, timeout: int = DEFAULT_TIMEOUT,
+                           feature: str = "bot", priority: str = "interactive") -> dict:
     """
     Make async HTTP call to Groq API con rotación de keys + retry logic.
+
+    Si taso-ai está disponible (keys.toml) delega en _call_groq_central: key, cupo y
+    cooldown compartidos con gcg y hb. Si no, camino anterior intacto.
 
     Rotación: si una key devuelve 429 (rate limit) y hay más keys
     disponibles (GROQ_API_KEY con varias separadas por coma), se reintenta
@@ -246,6 +255,9 @@ async def _call_groq_async(payload: dict, timeout: int = DEFAULT_TIMEOUT) -> dic
     Raises: httpx.HTTPStatusError si todas las keys fallan o si el error
     no es 429.
     """
+    if _groq_central():
+        return await _call_groq_central(payload, timeout, feature, priority)
+
     keys = settings.groq_api_keys
     attempts = max(len(keys), 1)
     last_exc: Optional[httpx.HTTPStatusError] = None
@@ -301,8 +313,49 @@ def _nvidia_key() -> str:
     return key.strip() if isinstance(key, str) else ""
 
 
+def _groq_central() -> bool:
+    return _ai is not None and _ai.usable("groq")
+
+
 def _ia_configurada() -> bool:
-    return bool(settings.groq_api_key) or bool(_nvidia_key())
+    return bool(settings.groq_api_key) or bool(_nvidia_key()) or _groq_central()
+
+
+async def _call_groq_central(payload: dict, timeout: int, feature: str, priority: str) -> dict:
+    """Una peticion a Groq con la key que decide taso-ai. Un 429 prueba otra key (hasta 4);
+    sin cupo lanza RuntimeError y _call_ai_async cae al proveedor de respaldo (NVIDIA)."""
+    probadas: list = []
+    ultimo: Optional[httpx.HTTPStatusError] = None
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for _ in range(4):
+            lease = _ai.acquire("groq", payload.get("model") or DEFAULT_MODEL, "bot", feature, priority, probadas)
+            if lease is None:
+                if ultimo is not None:
+                    raise ultimo
+                raise RuntimeError("Groq: sin cupo o sin keys ahora (taso-ai)")
+            headers = {"Authorization": f"Bearer {lease.key}", "Content-Type": "application/json"}
+            try:
+                response = await client.post(GROQ_API_URL, headers=headers, json=payload)
+                response.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                resp = e.response
+                status = resp.status_code if resp is not None else 0
+                _ai.report(lease, status, _ai.retry_after(resp.headers) if resp is not None else None)
+                if status == 429:
+                    probadas.append(lease.alias)
+                    ultimo = e
+                    logger.warning("Groq 429 con key %s, probando otra (taso-ai)", lease.alias)
+                    continue
+                logger.error("Groq HTTP error %s (key %s)", status, lease.alias)
+                raise
+            except httpx.HTTPError:
+                _ai.report(lease, 0)
+                raise
+            _ai.report(lease, 200)
+            return response.json()
+    if ultimo is not None:
+        raise ultimo
+    raise RuntimeError("Groq: sin respuesta (taso-ai)")
 
 
 async def _call_nvidia_async(payload: dict, timeout: int = NVIDIA_TIMEOUT, transport=None) -> dict:
@@ -334,7 +387,8 @@ async def _call_nvidia_async(payload: dict, timeout: int = NVIDIA_TIMEOUT, trans
     return data
 
 
-async def _call_ai_async(payload: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
+async def _call_ai_async(payload: dict, timeout: int = DEFAULT_TIMEOUT,
+                          feature: str = "bot", priority: str = "interactive") -> dict:
     """Llama al proveedor principal y, si falla, al de respaldo (ver core/ai_config)."""
     ultimo: Optional[Exception] = None
     for prov in ai_config.orden():
@@ -342,7 +396,7 @@ async def _call_ai_async(payload: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
             continue
         try:
             if prov == "groq":
-                return await _call_groq_async(payload, timeout=timeout)
+                return await _call_groq_async(payload, timeout=timeout, feature=feature, priority=priority)
             return await _call_nvidia_async(payload)
         except Exception as e:
             ultimo = e
@@ -396,7 +450,7 @@ async def get_groq_crypto_analysis(
 
     try:
         start = asyncio.get_event_loop().time()
-        data = await _call_ai_async(payload)
+        data = await _call_ai_async(payload, feature="ta", priority="interactive")
         elapsed = asyncio.get_event_loop().time() - start
 
         choices = data.get("choices", [])
@@ -640,7 +694,7 @@ async def get_groq_price_spotlight(price_data: dict) -> str:
 
     try:
         start = asyncio.get_event_loop().time()
-        data = await _call_ai_async(payload)
+        data = await _call_ai_async(payload, feature="p", priority="interactive")
         elapsed = asyncio.get_event_loop().time() - start
 
         choices = data.get("choices", [])
@@ -911,7 +965,7 @@ async def get_groq_market_spotlight(snapshot: dict) -> str:
 
     try:
         start = asyncio.get_event_loop().time()
-        data = await _call_ai_async(payload)
+        data = await _call_ai_async(payload, feature="spl", priority="interactive")
         elapsed = asyncio.get_event_loop().time() - start
 
         choices = data.get("choices", [])
@@ -998,7 +1052,7 @@ async def get_mapa_analysis(contexto: str) -> str:
         "reasoning_effort": DEFAULT_REASONING_EFFORT,
     }
     try:
-        data = await _call_ai_async(payload)
+        data = await _call_ai_async(payload, feature="mapa", priority="interactive")
         choices = data.get("choices", [])
         content = (choices[0].get("message", {}).get("content", "") if choices else "").strip()
         if not content:
@@ -1247,7 +1301,7 @@ async def get_groq_tspl_digest(articles: list[dict], market_data: Optional[dict]
     for attempt in range(2):
         try:
             start = asyncio.get_event_loop().time()
-            data = await _call_ai_async(payload)
+            data = await _call_ai_async(payload, feature="tspl", priority="background")
             elapsed = asyncio.get_event_loop().time() - start
 
             choices = data.get("choices", [])
@@ -1323,7 +1377,7 @@ async def get_explorer_analysis(contexto: str) -> str:
         "reasoning_effort": DEFAULT_REASONING_EFFORT,
     }
     try:
-        data = await _call_ai_async(payload)
+        data = await _call_ai_async(payload, feature="explorer", priority="interactive")
         choices = data.get("choices", [])
         content = (choices[0].get("message", {}).get("content", "") if choices else "").strip()
         if not content:
