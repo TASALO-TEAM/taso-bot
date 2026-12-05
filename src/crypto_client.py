@@ -62,15 +62,19 @@ class CryptoApiClient:
 
     # ── High/Low 24h ──
 
+    # api.binance.com responde HTTP 451 desde IPs de EE. UU. (el VPS). El mirror
+    # publico data-api.binance.vision sirve el mismo ticker sin esa restriccion.
+    _BINANCE_HOSTS = ("https://data-api.binance.vision", "https://api.binance.com")
+
     async def _get_high_low_binance(self, symbol: str) -> tuple[float, float]:
         """Obtener High/Low desde Binance (USDT/USDC pairs)."""
         client = self._get_client()
         binance_pairs = [f"{symbol}USDT", f"{symbol}USDC"]
 
-        for pair in binance_pairs:
+        for host, pair in ((h, p) for h in self._BINANCE_HOSTS for p in binance_pairs):
             try:
                 resp = await client.get(
-                    "https://api.binance.com/api/v3/ticker/24hr",
+                    f"{host}/api/v3/ticker/24hr",
                     params={"symbol": pair},
                     timeout=2.0,
                 )
@@ -105,7 +109,28 @@ class CryptoApiClient:
             logger.debug("CryptoCompare HL falló para %s: %s", symbol, e)
             return 0.0, 0.0
 
-    async def get_high_low_24h(self, symbol: str, coingecko_fallback: Optional[Dict[str, Any]] = None) -> tuple[float, float]:
+    @staticmethod
+    def _hl_coherente(high: float, low: float, price: Optional[float]) -> Optional[tuple[float, float]]:
+        """Valida que el rango 24h contenga al precio actual; devuelve (high, low) o None.
+
+        Un rango que deja el precio fuera por mas de 1% es un dato atrasado (p.ej. el
+        low_24h de CoinGecko en plena caida): se descarta para probar la siguiente
+        fuente. Si queda apenas fuera (desfase de ~1 min entre fuentes) se ensancha.
+        """
+        if not high or high <= 0:
+            return None
+        if not price or price <= 0:
+            return high, low
+        if price > high * 1.01 or (low > 0 and price < low * 0.99):
+            return None
+        return max(high, price), (min(low, price) if low > 0 else low)
+
+    async def get_high_low_24h(
+        self,
+        symbol: str,
+        coingecko_fallback: Optional[Dict[str, Any]] = None,
+        price: Optional[float] = None,
+    ) -> tuple[float, float]:
         """Obtener High/Low 24h con fallback cascada: Binance → CryptoCompare → CoinGecko.
 
         Args:
@@ -116,22 +141,27 @@ class CryptoApiClient:
         """
         # Intentar Binance primero (rápido)
         high, low = await self._get_high_low_binance(symbol)
-        if high > 0:
-            return high, low
+        ok = self._hl_coherente(high, low, price)
+        if ok:
+            return ok
 
         # Fallback CryptoCompare
         high, low = await self._get_high_low_cryptocompare(symbol)
-        if high > 0:
-            return high, low
+        ok = self._hl_coherente(high, low, price)
+        if ok:
+            return ok
 
         # Último fallback: CoinGecko (útil para monedas no listadas en Binance/CC,
         # p.ej. HIVE, HBD u otros tokens de nicho que sí tiene CoinGecko)
         if coingecko_fallback:
             cg_high = coingecko_fallback.get("high_24h") or 0
             cg_low = coingecko_fallback.get("low_24h") or 0
-            if cg_high > 0:
+            ok = self._hl_coherente(cg_high, cg_low, price)
+            if ok:
                 logger.debug("High/Low 24h de %s obtenido desde CoinGecko (fallback final)", symbol)
-                return cg_high, cg_low
+                return ok
+            if cg_high > 0:
+                logger.warning("High/Low 24h de CoinGecko para %s no contiene el precio actual; se omite", symbol)
 
         return 0.0, 0.0
 
@@ -287,7 +317,9 @@ class CryptoApiClient:
                 price_btc = data_btc.get("quote", {}).get("USD", {}).get("price", 0)
 
                 # Obtener High/Low (Binance → CC → CoinGecko fallback)
-                high_24h, low_24h = await self.get_high_low_24h(symbol_upper, coingecko_fallback=coingecko_data)
+                high_24h, low_24h = await self.get_high_low_24h(
+                    symbol_upper, coingecko_fallback=coingecko_data, price=quote_moneda["price"]
+                )
 
                 result = {
                     "symbol": data_moneda["symbol"],
@@ -329,7 +361,9 @@ class CryptoApiClient:
 
                 # Bug fix: usar Binance → CC → CoinGecko también en path CC
                 # (HIGH24HOUR de CC mismo solo como último recurso final)
-                high_24h, low_24h = await self.get_high_low_24h(symbol_upper, coingecko_fallback=coingecko_data)
+                high_24h, low_24h = await self.get_high_low_24h(
+                    symbol_upper, coingecko_fallback=coingecko_data, price=price_usd
+                )
                 if high_24h == 0:
                     high_24h = float(symbol_data.get("HIGH24HOUR", 0))
                     low_24h = float(symbol_data.get("LOW24HOUR", 0))

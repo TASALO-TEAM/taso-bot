@@ -58,7 +58,8 @@ _TF_KUCOIN = {
 # ─── HELPERS DE DATOS ────────────────────────────────────────────────────────
 
 def _get_klines_binance(symbol: str, interval: str, limit: int) -> pd.DataFrame | None:
-    for url in ["https://api.binance.com/api/v3/klines", "https://api.binance.us/api/v3/klines"]:
+    # api.binance.com da 451 en el VPS (EE. UU.): el mirror publico va primero
+    for url in ["https://data-api.binance.vision/api/v3/klines", "https://api.binance.com/api/v3/klines", "https://api.binance.us/api/v3/klines"]:
         try:
             resp = requests.get(url, params={"symbol": symbol, "interval": interval, "limit": limit}, timeout=5)
             if resp.status_code != 200: continue

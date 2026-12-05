@@ -29,6 +29,7 @@ Bot de Telegram para consultar tasas de cambio de Cuba, precios y análisis crip
 ### 🔑 Administración
 - ✅ `/refresh`, `/status` (panel con botones + métricas + jobs del scheduler), `/health`
 - ✅ `/log` — logs de bot/api/web/gcg sin necesitar SSH, con rotación y entrega por Telegram
+- ✅ `/tdirect` - ElToque consultado directo (sin taso-api) + diagnostico de latencia y coincidencia del USD; solo admins. Si taso-api cae, `/toque` usa esta via como respaldo (requiere `ELTOQUE_API_KEY` en el .env del bot)
 - ✅ `/ads` — gestión de anuncios inyectados (crear/activar/desactivar/patrocinar/peso)
 - ✅ `/ms` — difusión de mensajes o fotos a todos los usuarios, con vista previa y confirmación
 - ✅ `/msapp` — publicar mensajes en la app Android
