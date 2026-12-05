@@ -54,6 +54,7 @@ def _levels_block(final_data: dict, probs: dict) -> str:
 
 def get_binance_klines(symbol, interval, limit=500):
     endpoints = [
+        "https://data-api.binance.vision/api/v3/klines",  # api.binance.com da 451 en el VPS
         "https://api.binance.com/api/v3/klines",
         "https://api.binance.us/api/v3/klines"
     ]
