@@ -701,6 +701,15 @@ async def source_refresh_callback(
     try:
         # Todas las fuentes usan /latest
         response = await api_client.get_latest()
+
+        # B2: si taso-api no entrega datos, el refresh de /toque cae a la consulta directa
+        from_directo = False
+        if source == "toque" and not (response and response.get("ok") and response.get("data")):
+            directo = await _toque_directo_respaldo()
+            if directo:
+                response = {"ok": True, "data": directo}
+                from_directo = True
+
         if not response or not response.get("ok"):
             logger.warning(f"⚠️ API respondió None o ok=False en refresh /{source}")
             await query.answer("⚠️ Error actualizando datos", show_alert=True)
@@ -722,6 +731,8 @@ async def source_refresh_callback(
             return
 
         text = build_func(api_data)
+        if from_directo:
+            text += _AVISO_DIRECTO
         ad_block = await get_ad_block(api_client)
         text = safe_append(text, ad_block)
         keyboard = _build_source_refresh_keyboard(source)
